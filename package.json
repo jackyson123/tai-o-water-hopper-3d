@@ -1,0 +1,57 @@
+{
+  "name": "tai-o-water-hopper-3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "大澳棚屋・水上跳躍王 3D · Tai O Water Hopper 3D — a cel-shaded 3D Hong Kong arcade hopper across golden-sunset Tai O stilt-house piers, drifting sampans and sinking barrels, built with Next.js, Three.js and TypeScript.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^22.12.0",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.1",
+    "@types/three": "0.187.0",
+    "eslint": "9.39.1",
+    "eslint-config-next": "15.5.29",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "postcss": "8.5.34"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "keywords": [
+    "tai-o",
+    "大澳",
+    "棚屋",
+    "stilt-house",
+    "hong-kong",
+    "香港",
+    "threejs",
+    "nextjs",
+    "game",
+    "3d",
+    "arcade",
+    "hopper",
+    "typescript"
+  ]
+}

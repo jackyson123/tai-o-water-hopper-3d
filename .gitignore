@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+build/
+test-results/
+playwright-report/
+blob-report/
+*.tsbuildinfo
+.DS_Store
+.env*
+!.env.example
+
+downloads/
