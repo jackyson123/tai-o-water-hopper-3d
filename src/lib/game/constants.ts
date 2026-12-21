@@ -47,5 +47,5 @@ export const BARREL_Y = 0.52;
 export const BOAT_Y = 0.32;
 export const FALL_DURATION = 0.75;
 
-export const VIEW_AHEAD = 12;
+export const VIEW_AHEAD = 15;
 export const VIEW_BEHIND = 4;

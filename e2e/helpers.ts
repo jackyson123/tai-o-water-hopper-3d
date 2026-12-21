@@ -54,6 +54,15 @@ export interface TaioSnapshot {
   activeLanes: number[];
 }
 
+export interface SceneLaneAuditRow {
+  row: number;
+  z: number;
+  platform: boolean;
+  decor: number;
+  props: number;
+  objects: number;
+}
+
 declare global {
   interface Window {
     __taio?: {
@@ -84,6 +93,8 @@ declare global {
         | null;
       loseContext: () => boolean;
       restoreContext: () => boolean;
+      simFrames: (n: number, dt?: number) => TaioSnapshot;
+      sceneAudit: () => SceneLaneAuditRow[];
     };
   }
 }

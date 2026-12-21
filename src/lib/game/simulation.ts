@@ -90,7 +90,7 @@ export class GameSim {
     this.bestCombo = opts.bestCombo ?? 1;
     this.gen = new LaneGenerator(this.seed);
     // Build the opening lanes so the title screen already shows the Tai O scene.
-    this.ensureLane(VIEW_AHEAD);
+    this.ensureAhead();
   }
 
   private freshPlayer() {
@@ -130,6 +130,15 @@ export class GameSim {
     return this.lanes.get(index)!;
   }
 
+  /**
+   * Keep the endless world stocked: always have lanes generated through
+   * `player.row + VIEW_AHEAD`, so the 3D world never runs out of platforms ahead
+   * of the player (the original Row-13 bug only generated up to the row being hopped to).
+   */
+  private ensureAhead(): void {
+    this.ensureLane(this.player.row + VIEW_AHEAD);
+  }
+
   lane(index: number): LaneDef | undefined {
     return this.lanes.get(index);
   }
@@ -151,7 +160,7 @@ export class GameSim {
     this.bufferedDir = null;
     this.events = [];
     this.player = this.freshPlayer();
-    this.ensureLane(VIEW_AHEAD);
+    this.ensureAhead();
   }
 
   start(seed?: number): void {
@@ -210,6 +219,7 @@ export class GameSim {
       if (toCol >= COLS) return false;
     }
     this.ensureLane(toRow);
+    this.ensureLane(toRow + VIEW_AHEAD);
     const perfect = p.gentleTime > 0.0005 && p.gentleTime <= PERFECT_WINDOW;
     p.hop = {
       dir,
@@ -250,6 +260,8 @@ export class GameSim {
       this.time += dt;
       this.updateFever(dt);
       this.updatePlayer(dt);
+      // Cheap no-op once the window ahead exists; guarantees every rendered frame has terrain ahead.
+      this.ensureAhead();
     } else {
       this.overTime += dt;
       if (this.player.state === "falling") this.player.fallT += dt;
@@ -388,6 +400,7 @@ export class GameSim {
       p.row = hop.toRow;
       p.col = hop.toCol;
       p.lastDir = hop.dir;
+      this.ensureAhead();
       // A small non-zero stamp lets an immediate buffered/chained hop register as PERFECT,
       // while the very first hop of a run (gentleTime = 0) does not.
       p.gentleTime = 0.001;

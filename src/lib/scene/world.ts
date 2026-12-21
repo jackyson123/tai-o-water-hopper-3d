@@ -4,6 +4,7 @@ import {
   BARREL_Y,
   BOAT_Y,
   DECK_Y,
+  LANE_SPACING,
   VIEW_AHEAD,
   VIEW_BEHIND,
   colToX,
@@ -43,6 +44,21 @@ export interface WorldDiagnostics {
 export interface WorldOptions {
   quality?: "low" | "high";
   onAmbientDolphin?: () => void;
+}
+
+/** Per-row audit of what the 3D scene is actually drawing (read from the pooled meshes). */
+export interface SceneLaneAuditRow {
+  /** Lane row index (0-based, matches LaneDef.index). */
+  row: number;
+  z: number;
+  /** A visible landing platform (pier deck, sampan or floating barrel) is drawn at this row. */
+  platform: boolean;
+  /** Visible stilt houses / lantern strings / drying racks / water-side extras at this row. */
+  decor: number;
+  /** Visible obstacles and collectibles at this row. */
+  props: number;
+  /** Total visible drawable objects assigned to this row. */
+  objects: number;
 }
 
 interface PierView {
@@ -455,94 +471,123 @@ export class GameWorld {
     this.waterMat = mat;
   }
 
+  /**
+   * Pool sizing is derived from the lane window the world keeps visible
+   * (VIEW_BEHIND + VIEW_AHEAD + 1 rows) so every row in the window can draw all of its
+   * platforms and props. `slotAt` additionally grows any pool on demand as a safety net,
+   * so the world can never silently run dry as new rows stream in (the Row-13 empty water).
+   */
   private buildPools(): void {
-    const kit = this.kit;
-    const mats = this.mats;
-    const pierGeos = kit.pier;
-
-    for (let i = 0; i < 16; i += 1) {
-      const group = new THREE.Group();
-      const deckFull = new THREE.Mesh(pierGeos.fullDeck, mats.deckMat);
-      deckFull.position.y = DECK_Y - 0.12;
-      const edgesFull = new THREE.LineSegments(pierGeos.fullEdges, mats.inkLine);
-      edgesFull.position.y = DECK_Y - 0.12;
-      const postsFull = new THREE.Mesh(pierGeos.fullPosts, mats.stiltMat);
-      const deckNarrow = new THREE.Mesh(pierGeos.narrowDeck, mats.bridgeMat);
-      deckNarrow.position.y = DECK_Y - 0.1;
-      const edgesNarrow = new THREE.LineSegments(pierGeos.narrowEdges, mats.inkLine);
-      edgesNarrow.position.y = DECK_Y - 0.1;
-      const postsNarrow = new THREE.Mesh(pierGeos.narrowPosts, mats.stiltMat);
-      group.add(deckFull, edgesFull, postsFull, deckNarrow, edgesNarrow, postsNarrow);
-      group.visible = false;
-      this.scene.add(group);
-      this.pierPool.push({
-        group,
-        full: [deckFull, edgesFull, postsFull],
-        narrow: [deckNarrow, edgesNarrow, postsNarrow],
-      });
+    const rows = VIEW_AHEAD + VIEW_BEHIND + 1;
+    for (let i = 0; i < rows + 2; i += 1) this.pierPool.push(this.createPierView());
+    for (let i = 0; i < rows * 2 + 2; i += 1) this.houses.push(this.createHouseSlot());
+    for (let i = 0; i < rows * 2 + 2; i += 1) this.boats.push(this.createBoatSlot());
+    for (let i = 0; i < rows * 2 + 2; i += 1) this.barrels.push(this.createBarrelSlot());
+    for (let i = 0; i < rows + 2; i += 1) this.jars.push(this.createJarSlot());
+    for (let i = 0; i < rows + 2; i += 1) this.fishRigs.push(this.createFishSlot());
+    for (let i = 0; i < rows + 4; i += 1) {
+      this.obsLantern.push(this.createObstacleSlot("lantern"));
+      this.obsCrate.push(this.createObstacleSlot("crate"));
+      this.obsBasket.push(this.createObstacleSlot("basket"));
     }
-    for (let i = 0; i < 36; i += 1) {
-      const h = kit.createHouse();
-      h.group.visible = false;
-      this.scene.add(h.group);
-      this.houses.push(h);
-    }
-    for (let i = 0; i < 30; i += 1) {
-      const b = kit.createBoat();
-      b.group.visible = false;
-      this.scene.add(b.group);
-      this.boats.push(b);
-    }
-    for (let i = 0; i < 34; i += 1) {
-      const b = kit.createBarrel();
-      b.group.visible = false;
-      this.scene.add(b.group);
-      this.barrels.push(b);
-    }
-    for (let i = 0; i < 16; i += 1) {
-      const j = kit.createJar();
-      j.group.visible = false;
-      this.scene.add(j.group);
-      this.jars.push(j);
-    }
-    for (let i = 0; i < 12; i += 1) {
-      const f = kit.createFish();
-      f.group.visible = false;
-      this.scene.add(f.group);
-      this.fishRigs.push(f);
-    }
-    for (let i = 0; i < 10; i += 1) {
-      for (const [kind, arr] of [
-        ["lantern", this.obsLantern],
-        ["crate", this.obsCrate],
-        ["basket", this.obsBasket],
-      ] as const) {
-        const o = kit.createObstacle(kind);
-        o.group.visible = false;
-        this.scene.add(o.group);
-        arr.push(o);
-      }
-    }
-    for (let i = 0; i < 10; i += 1) {
-      const s = kit.createLanternString();
-      s.group.visible = false;
-      this.scene.add(s.group);
-      this.lanternStrings.push(s);
-    }
-    for (let i = 0; i < 8; i += 1) {
-      const r = kit.createRack();
-      r.visible = false;
-      this.scene.add(r);
-      this.racks.push(r);
-    }
+    for (let i = 0; i < rows + 2; i += 1) this.lanternStrings.push(this.createLanternStringSlot());
+    for (let i = 0; i < rows + 2; i += 1) this.racks.push(this.createRackSlot());
     for (let k = 0; k < 3; k += 1) {
-      for (let i = 0; i < 8; i += 1) {
-        const e = kit.createExtra(k + 1);
-        e.visible = false;
-        this.scene.add(e);
-        this.extras[k].push(e);
-      }
+      for (let i = 0; i < rows + 2; i += 1) this.extras[k].push(this.createExtraSlot(k + 1));
     }
+  }
+
+  private createPierView(): PierView {
+    const pierGeos = this.kit.pier;
+    const mats = this.mats;
+    const group = new THREE.Group();
+    const deckFull = new THREE.Mesh(pierGeos.fullDeck, mats.deckMat);
+    deckFull.position.y = DECK_Y - 0.12;
+    const edgesFull = new THREE.LineSegments(pierGeos.fullEdges, mats.inkLine);
+    edgesFull.position.y = DECK_Y - 0.12;
+    const postsFull = new THREE.Mesh(pierGeos.fullPosts, mats.stiltMat);
+    const deckNarrow = new THREE.Mesh(pierGeos.narrowDeck, mats.bridgeMat);
+    deckNarrow.position.y = DECK_Y - 0.1;
+    const edgesNarrow = new THREE.LineSegments(pierGeos.narrowEdges, mats.inkLine);
+    edgesNarrow.position.y = DECK_Y - 0.1;
+    const postsNarrow = new THREE.Mesh(pierGeos.narrowPosts, mats.stiltMat);
+    group.add(deckFull, edgesFull, postsFull, deckNarrow, edgesNarrow, postsNarrow);
+    group.visible = false;
+    this.scene.add(group);
+    return {
+      group,
+      full: [deckFull, edgesFull, postsFull],
+      narrow: [deckNarrow, edgesNarrow, postsNarrow],
+    };
+  }
+
+  private createHouseSlot(): HouseRig {
+    const h = this.kit.createHouse();
+    h.group.visible = false;
+    this.scene.add(h.group);
+    return h;
+  }
+
+  private createBoatSlot(): BoatRig {
+    const b = this.kit.createBoat();
+    b.group.visible = false;
+    this.scene.add(b.group);
+    return b;
+  }
+
+  private createBarrelSlot(): BarrelRig {
+    const b = this.kit.createBarrel();
+    b.group.visible = false;
+    this.scene.add(b.group);
+    return b;
+  }
+
+  private createJarSlot(): JarRig {
+    const j = this.kit.createJar();
+    j.group.visible = false;
+    this.scene.add(j.group);
+    return j;
+  }
+
+  private createFishSlot(): FishRig {
+    const f = this.kit.createFish();
+    f.group.visible = false;
+    this.scene.add(f.group);
+    return f;
+  }
+
+  private createObstacleSlot(kind: "lantern" | "crate" | "basket"): ObstacleRig {
+    const o = this.kit.createObstacle(kind);
+    o.group.visible = false;
+    this.scene.add(o.group);
+    return o;
+  }
+
+  private createLanternStringSlot(): LanternStringRig {
+    const s = this.kit.createLanternString();
+    s.group.visible = false;
+    this.scene.add(s.group);
+    return s;
+  }
+
+  private createRackSlot(): THREE.Group {
+    const r = this.kit.createRack();
+    r.visible = false;
+    this.scene.add(r);
+    return r;
+  }
+
+  private createExtraSlot(kind: number): THREE.Group {
+    const e = this.kit.createExtra(kind);
+    e.visible = false;
+    this.scene.add(e);
+    return e;
+  }
+
+  /** Return `pool[index]`, growing the pool on demand so pooled props are never exhausted. */
+  private slotAt<T>(pool: T[], index: number, make: () => T): T {
+    while (pool.length <= index) pool.push(make());
+    return pool[index];
   }
 
   private buildHero(): void {
@@ -788,17 +833,8 @@ export class GameWorld {
   private acquirePier(): PierView {
     const view = this.pierPool.pop();
     if (view) return view;
-    // Safety net (should not happen with the pool sizing): build one on the fly.
-    const group = new THREE.Group();
-    const p = this.kit.pier;
-    const deckFull = new THREE.Mesh(p.fullDeck, this.mats.deckMat);
-    deckFull.position.y = DECK_Y - 0.12;
-    const edgesFull = new THREE.LineSegments(p.fullEdges, this.mats.inkLine);
-    edgesFull.position.y = DECK_Y - 0.12;
-    const postsFull = new THREE.Mesh(p.fullPosts, this.mats.stiltMat);
-    group.add(deckFull, edgesFull, postsFull);
-    this.scene.add(group);
-    return { group, full: [deckFull, edgesFull, postsFull], narrow: [] };
+    // Safety net: build a complete pier view (full + narrow bridge meshes) on demand.
+    return this.createPierView();
   }
 
   private syncLanes(sim: GameSim): void {
@@ -857,40 +893,33 @@ export class GameWorld {
           this.activePiers.set(idx, view);
         }
         view.group.visible = true;
-        // narrow bridge overrides: full arrays may be empty on a fallback view
         const narrow = lane.bridge && view.narrow.length > 0;
         for (const obj of view.full) obj.visible = !narrow;
         for (const obj of view.narrow) obj.visible = narrow;
 
         for (const ob of lane.obstacles) {
-          let rig: ObstacleRig | undefined;
-          if (ob.kind === "lantern") rig = this.obsLantern[nLantern++];
-          else if (ob.kind === "crate") rig = this.obsCrate[nCrate++];
-          else rig = this.obsBasket[nBasket++];
-          if (!rig) continue;
+          let rig: ObstacleRig;
+          if (ob.kind === "lantern") rig = this.slotAt(this.obsLantern, nLantern++, () => this.createObstacleSlot("lantern"));
+          else if (ob.kind === "crate") rig = this.slotAt(this.obsCrate, nCrate++, () => this.createObstacleSlot("crate"));
+          else rig = this.slotAt(this.obsBasket, nBasket++, () => this.createObstacleSlot("basket"));
           rig.group.visible = true;
           rig.group.position.set(colToX(ob.col), DECK_Y, z);
           if (rig.sway) rig.sway.rotation.z = Math.sin(t * 2.4 + ob.col * 1.3 + idx) * 0.1;
         }
         if (lane.decor.lanterns) {
-          const s = this.lanternStrings[nString++];
-          if (s) {
-            s.group.visible = true;
-            s.group.position.set(0, 0, z);
-            s.row.rotation.z = Math.sin(t * 1.25 + idx * 0.7) * 0.02;
-          }
+          const s = this.slotAt(this.lanternStrings, nString++, () => this.createLanternStringSlot());
+          s.group.visible = true;
+          s.group.position.set(0, 0, z);
+          s.row.rotation.z = Math.sin(t * 1.25 + idx * 0.7) * 0.02;
         }
         if (lane.decor.rack) {
-          const r = this.racks[nRack++];
-          if (r) {
-            r.visible = true;
-            r.position.set(idx % 2 === 0 ? 2.75 : -2.75, DECK_Y, z + 0.3);
-          }
+          const r = this.slotAt(this.racks, nRack++, () => this.createRackSlot());
+          r.visible = true;
+          r.position.set(idx % 2 === 0 ? 2.75 : -2.75, DECK_Y, z + 0.3);
         }
       } else if (lane.kind === "sampan") {
         for (const b of lane.boats) {
-          const rig = this.boats[nBoat++];
-          if (!rig) continue;
+          const rig = this.slotAt(this.boats, nBoat++, () => this.createBoatSlot());
           rig.group.visible = true;
           const bob = Math.sin(t * 1.9 + b.id * 1.7) * 0.035;
           rig.group.position.set(b.x, bob, z);
@@ -899,8 +928,7 @@ export class GameWorld {
         }
       } else {
         for (const b of lane.barrels) {
-          const rig = this.barrels[nBarrel++];
-          if (!rig) continue;
+          const rig = this.slotAt(this.barrels, nBarrel++, () => this.createBarrelSlot());
           rig.group.visible = true;
           let y = BARREL_Y + Math.sin(t * 2.2 + b.col * 1.7 + idx) * 0.035;
           let sx = 0;
@@ -929,14 +957,12 @@ export class GameWorld {
         if (c.taken) continue;
         const cx = colToX(c.col);
         if (c.kind === "jar") {
-          const jar = this.jars[nJar++];
-          if (!jar) continue;
+          const jar = this.slotAt(this.jars, nJar++, () => this.createJarSlot());
           jar.group.visible = true;
           jar.group.position.set(cx, 0.72 + Math.sin(t * 2.6 + c.id) * 0.07, z);
           jar.spin.rotation.y = t * 1.5 + c.id * 0.7;
         } else {
-          const fish = this.fishRigs[nFish++];
-          if (!fish) continue;
+          const fish = this.slotAt(this.fishRigs, nFish++, () => this.createFishSlot());
           fish.group.visible = true;
           fish.group.position.set(cx, 1.0 + Math.sin(t * 2.4 + c.id) * 0.06, z);
           fish.sway.rotation.z = Math.sin(t * 2.1 + c.id * 0.5) * 0.07;
@@ -944,16 +970,16 @@ export class GameWorld {
       }
 
       // stilt-house scenery on either flank
-      if (lane.decor.leftHouse >= 0 && nHouse < this.houses.length) {
-        const h = this.houses[nHouse++];
+      if (lane.decor.leftHouse >= 0) {
+        const h = this.slotAt(this.houses, nHouse++, () => this.createHouseSlot());
         h.setVariant(lane.decor.leftHouse);
         h.group.visible = true;
         h.group.position.set(-5.7, 0, z);
         h.group.rotation.y = 0;
         h.lantern.rotation.z = Math.sin(t * 2.0 + idx) * 0.07;
       }
-      if (lane.decor.rightHouse >= 0 && nHouse < this.houses.length) {
-        const h = this.houses[nHouse++];
+      if (lane.decor.rightHouse >= 0) {
+        const h = this.slotAt(this.houses, nHouse++, () => this.createHouseSlot());
         h.setVariant(lane.decor.rightHouse);
         h.group.visible = true;
         h.group.position.set(5.7, 0, z);
@@ -964,18 +990,14 @@ export class GameWorld {
       // small water-side extras (buoy / net post / clay pots)
       if (lane.decor.extra >= 1 && lane.decor.extra <= 3) {
         const k = lane.decor.extra - 1;
-        const arr = this.extras[k];
-        const obj = arr[nExtra[k]];
-        if (obj) {
-          nExtra[k] += 1;
-          obj.visible = true;
-          const side = idx % 2 === 0 ? -1 : 1;
-          obj.position.set(side * 4.75, 0.02, z + 0.25);
-          if (k === 0) {
-            // buoy bob
-            obj.position.y = 0.06 + Math.sin(t * 2.3 + idx) * 0.05;
-            obj.rotation.z = Math.sin(t * 1.8 + idx) * 0.12;
-          }
+        const obj = this.slotAt(this.extras[k], nExtra[k]++, () => this.createExtraSlot(k + 1));
+        obj.visible = true;
+        const side = idx % 2 === 0 ? -1 : 1;
+        obj.position.set(side * 4.75, 0.02, z + 0.25);
+        if (k === 0) {
+          // buoy bob
+          obj.position.y = 0.06 + Math.sin(t * 2.3 + idx) * 0.05;
+          obj.rotation.z = Math.sin(t * 1.8 + idx) * 0.12;
         }
       }
     }
@@ -1180,6 +1202,91 @@ export class GameWorld {
       pierPool: this.pierPool.length,
       sceneChildren: this.scene.children.length,
     };
+  }
+
+  /**
+   * Real scene audit: read the pooled Three.js objects after a sync and report, per lane row,
+   * which rows actually have a visible platform (pier deck / sampan / barrel) and scenery drawn.
+   * Derived from `visible` flags and world positions, not from the lane logic.
+   */
+  sceneLaneAudit(): SceneLaneAuditRow[] {
+    const rows = new Map<number, { platform: boolean; decor: number; props: number; objects: number }>();
+    const touch = (z: number) => {
+      const row = Math.round(-z / LANE_SPACING);
+      let entry = rows.get(row);
+      if (!entry) {
+        entry = { platform: false, decor: 0, props: 0, objects: 0 };
+        rows.set(row, entry);
+      }
+      return entry;
+    };
+
+    for (const view of this.activePiers.values()) {
+      if (!view.group.visible) continue;
+      const e = touch(view.group.position.z);
+      e.platform = true;
+      e.objects += 1;
+    }
+    for (const b of this.boats) {
+      if (!b.group.visible) continue;
+      const e = touch(b.group.position.z);
+      e.platform = true;
+      e.objects += 1;
+    }
+    for (const b of this.barrels) {
+      if (!b.group.visible) continue;
+      const e = touch(b.group.position.z);
+      e.platform = true;
+      e.objects += 1;
+    }
+    for (const h of this.houses) {
+      if (!h.group.visible) continue;
+      const e = touch(h.group.position.z);
+      e.decor += 1;
+      e.objects += 1;
+    }
+    for (const j of this.jars) {
+      if (!j.group.visible) continue;
+      const e = touch(j.group.position.z);
+      e.props += 1;
+      e.objects += 1;
+    }
+    for (const f of this.fishRigs) {
+      if (!f.group.visible) continue;
+      const e = touch(f.group.position.z);
+      e.props += 1;
+      e.objects += 1;
+    }
+    for (const o of [...this.obsLantern, ...this.obsCrate, ...this.obsBasket]) {
+      if (!o.group.visible) continue;
+      const e = touch(o.group.position.z);
+      e.props += 1;
+      e.objects += 1;
+    }
+    for (const s of this.lanternStrings) {
+      if (!s.group.visible) continue;
+      const e = touch(s.group.position.z);
+      e.decor += 1;
+      e.objects += 1;
+    }
+    for (const r of this.racks) {
+      if (!r.visible) continue;
+      const e = touch(r.position.z - 0.3); // racks sit 0.3 units behind the row centre line
+      e.decor += 1;
+      e.objects += 1;
+    }
+    for (const arr of this.extras) {
+      for (const x of arr) {
+        if (!x.visible) continue;
+        const e = touch(x.position.z - 0.25); // water-side extras sit 0.25 units in front
+        e.decor += 1;
+        e.objects += 1;
+      }
+    }
+
+    return Array.from(rows.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([row, e]) => ({ row, z: laneToZ(row), platform: e.platform, decor: e.decor, props: e.props, objects: e.objects }));
   }
 
   dispose(): void {

@@ -8,7 +8,7 @@ import { GameSim } from "@/lib/game/simulation";
 import { loadProgress, saveProgress, type Progress } from "@/lib/game/storage";
 import type { GameOverReason, GamePhase, HopDir, HudSnapshot, LaneKind, SurfaceKind } from "@/lib/game/types";
 import { GameAudio } from "@/lib/scene/audio";
-import { GameWorld, type WorldDiagnostics } from "@/lib/scene/world";
+import { GameWorld, type SceneLaneAuditRow, type WorldDiagnostics } from "@/lib/scene/world";
 
 export interface TaioLaneSummary {
   index: number;
@@ -48,6 +48,10 @@ interface TaioDebugApi {
   loseContext: () => boolean;
   restoreContext: () => boolean;
   stepFrames: (n: number, dt?: number) => TaioState;
+  /** Advance only the simulation (events handled, no per-frame world sync) and sync the scene once at the end. */
+  simFrames: (n: number, dt?: number) => TaioState;
+  /** Sync the 3D scene to the simulation and audit which lane rows have visible platforms/scenery. */
+  sceneAudit: () => SceneLaneAuditRow[];
 }
 
 function debugWindow(): { __taio?: TaioDebugApi } {
@@ -505,6 +509,21 @@ export function GameShell() {
         if (!loseExt) return false;
         loseExt.restoreContext();
         return true;
+      },
+      simFrames: (n, dt = 1 / 60) => {
+        const frames = Math.max(0, Math.min(6000, Math.floor(n)));
+        for (let i = 0; i < frames; i += 1) {
+          elapsedRef.current += dt;
+          if (sim.phase !== "paused") sim.step(dt);
+          handleEvents(sim.drainEvents());
+        }
+        if (frames > 0) world.sync(sim, Math.min(0.05, dt), elapsedRef.current, false);
+        pushHud(sim, true);
+        return snapshot();
+      },
+      sceneAudit: () => {
+        world.sync(sim, 1 / 60, elapsedRef.current, false);
+        return world.sceneLaneAudit();
       },
     };
 

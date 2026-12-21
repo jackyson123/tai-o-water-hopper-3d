@@ -81,13 +81,14 @@ src/lib/scene/       3D 世界
   world.ts           GameWorld：renderer、鏡頭、水面、池化（object pooling）場景同步、粒子、海豚
   audio.ts           GameAudio：Web Audio 合成音效
 src/components/      GameShell（rAF loop、輸入、debug hooks）、Hud、Overlays、icons
-tests/               Vitest：lane generation、scoring、simulation（27 tests）
-e2e/                 Playwright：boot、gameplay、motion、stability（39 tests × 3 viewports）
+tests/               Vitest：lane generation、scoring、simulation、endless 200+ 排（29 tests）
+e2e/                 Playwright：boot、gameplay、motion、stability、endless（42 tests × 3 viewports）
 ```
 
 ### 效能同穩定 · Performance & Stability
 
-- **Object pooling**：棚屋、舢舨、浮桶、蝦醬樽、鹹魚串、障礙物、燈籠串、鹹魚架、小擺設、海豚全部開機預建一次，每格只切換 `visible`／位置；過咗鏡頭嘅木橋 view 會還原去 pool。全程 **~250–340 draw calls、~35–45k triangles**（每個視口），長時間跑唔會漏 geometry／texture。
+- **Object pooling**：棚屋、舢舨、浮桶、蝦醬樽、鹹魚串、障礙物、燈籠串、鹹魚架、小擺設、海豚全部開機按可見窗口（`VIEW_BEHIND + VIEW_AHEAD + 1 = 20` 排）預建，每格只切換 `visible`／位置；過咗鏡頭嘅木橋 view 會還原去 pool。萬一任何 pool 用盡，`slotAt` 會即時擴充補充，唔會再靜靜哋漏畫平台或裝飾。全程 **~250–340 draw calls、~35–45k triangles**（每個視口），長時間跑唔會漏 geometry／texture。
+- **無限排圖（+15 排緩衝）**：`GameSim.ensureAhead()` 喺起步、每次跳躍落腳同每一 frame 都保證已生成到 `player.row + VIEW_AHEAD`（15 排），`prune()` 只刪 8 排以前嘅舊格；由第 1 排到 200+ 排，前面永遠有木橋／舢舨／浮桶同棚屋，唔會再出現「第 13 排後得返一片海水」。
 - **共用 geometry／material**：所有重複部件合併（`mergeGeometries`）。
 - **WebGL context loss**：監聽 `webglcontextlost`／`webglcontextrestored`，自動暫停 rendering 並恢復。
 - **每 frame 同步角色 mesh**：跳躍、搭舢舨、浮桶震動都喺同一個 simulation step 之後即刻同步去 Three.js mesh，E2E 會逐 frame 驗證位置有郁（唔會「物理郁、畫面唔郁」）。
@@ -102,13 +103,13 @@ npm run dev          # http://localhost:3000
 
 npm run typecheck    # tsc --noEmit
 npm run lint         # eslint .
-npm test             # Vitest（27 tests）
+npm test             # Vitest（29 tests）
 npm run build && npm run start
 npm run test:e2e     # Playwright（1440×900 / 980×1400 / 390×844）
 ```
 
 - `/?quality=low` 會用 DPR 1、關 anti-aliasing（慢機／測試用）。
-- 測試用 debug hooks：`window.__taio`（`getState()`、`advance(sec)`、`hop(dir)`、`lane(i)`、`loseContext()`…），只供自動化測試用。
+- 測試用 debug hooks：`window.__taio`（`getState()`、`advance(sec)`、`simFrames(n)`、`sceneAudit()`、`hop(dir)`、`lane(i)`、`loseContext()`…），只供自動化測試用。
 
 ### E2E 覆蓋 · What the tests verify
 
@@ -117,6 +118,7 @@ npm run test:e2e     # Playwright（1440×900 / 980×1400 / 390×844）
 - 核心玩法：收集蝦醬樽加分＋toast、鹹魚串、浮桶 1.6 秒下沉 Game Over、跌水 Game Over、Game Over modal 分數／新紀錄／`localStorage`、再嚟一次保留最佳紀錄、暫停／繼續、靜音持久化、Fever 2× 加分＋8 秒後結束。
 - 逐 frame 動作：向前跳時角色世界座標每個 rAF frame 遞進（唔係瞬移）、有跳起弧線；搭移動舢舨時角色 rendered x 每個 frame 遞進；鏡頭跟住玩家向前。
 - 穩定性：連續 38 局（唔同 seed）後 geometry／texture／scene child 數量零增長；`WEBGL_lose_context` 失去／恢復 context 後照常渲染。
+- 無限世界（迴歸測試）：按真規則自動跳過第 33 排（row 32）；每一步都檢查邏輯上 `row+1`..`row+15` 嘅排全部存在，並且用 `sceneAudit()` 讀 Three.js pool 實際 visible mesh，確認每排都有平台（木橋／舢舨／浮桶）同棚屋裝飾；明確檢查第 13、20、30 排（row 12/19/29，另加 row 13/20/30）前面唔係空白海水。Vitest 亦用真 generated lanes（seed 1444）連跳 200+ 排驗證一直有 +15 排緩衝。
 
 ---
 
