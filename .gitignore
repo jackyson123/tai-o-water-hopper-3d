@@ -11,3 +11,7 @@ blob-report/
 !.env.example
 
 downloads/
+
+shots*/
+pw-*.log
+live-verify.log
